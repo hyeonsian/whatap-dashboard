@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SE 알림 현황 대시보드 v4</title>
+<title>CTO2 알림 현황 대시보드</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root[data-theme="dark"]{
@@ -197,8 +197,8 @@ td.td-dt{font-size:11px;color:var(--text-muted);white-space:nowrap;}
 <body>
 <div class="header">
   <div class="header-left">
-    <h1>🛡️ SE 알림 현황 대시보드</h1>
-    <p>CTO2 기준 · 와탭(WhaTap) · 사유 및 처리방안 포함</p>
+    <h1>🛡️ CTO2 알림 현황 대시보드</h1>
+    <p>구와탭/신와탭 · 알림 유형 및 빈번 발생 이벤트 파악</p>
   </div>
   <div class="header-right">
     <div class="live-badge" id="liveBadge" style="display:none">● 0건</div>
@@ -255,7 +255,17 @@ td.td-dt{font-size:11px;color:var(--text-muted);white-space:nowrap;}
         <div class="card">
           <div class="card-header">
             <span class="card-title">사이트별 알림 현황</span>
-            <span style="font-size:10px;color:var(--text-muted)">클릭하면 필터</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <select id="managerFilter" onchange="filterByManager(this.value)"
+                style="font-size:11px;font-family:'Noto Sans KR';padding:3px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text-dim);outline:none;cursor:pointer;">
+                <option value="ALL">전체 담당자</option>
+                <option value="고진성">고진성</option>
+                <option value="박지원">박지원</option>
+                <option value="김동준">김동준</option>
+                <option value="방병관">방병관</option>
+              </select>
+              <span style="font-size:10px;color:var(--text-muted)">클릭하면 필터</span>
+            </div>
           </div>
           <div class="card-body" id="siteBars"></div>
         </div>
@@ -299,8 +309,9 @@ td.td-dt{font-size:11px;color:var(--text-muted);white-space:nowrap;}
                 <col style="width:200px">  <!-- 서버 -->
                 <col>                      <!-- 이벤트 (나머지) -->
                 <col style="width:90px">   <!-- 유형 -->
+                <col style="width:80px">   <!-- 두레이 -->
               </colgroup>
-              <thead><tr><th>수신 일시</th><th>등급</th><th>사이트</th><th>서버</th><th>이벤트</th><th>유형</th></tr></thead>
+              <thead><tr><th>수신 일시</th><th>등급</th><th>사이트</th><th>서버</th><th>이벤트</th><th>유형</th><th>두레이</th></tr></thead>
               <tbody id="tblBody"></tbody>
             </table>
           </div>
@@ -424,7 +435,29 @@ const ANALYSIS_DB = {
 
 const PAGE_SIZE = 15;
 let ALL_RECORDS = [];
-let currentPage = 1, activeLevel = 'ALL', activeSite = 'ALL', activeServer = 'ALL';
+// ── 사이트별 담당자 매핑 ────────────────────────────────────────────────────
+const SITE_MANAGER = {
+  '제주어류양식':'고진성','소상공인':'고진성','질병관리청':'고진성',
+  '한국과학기술연구원':'고진성','한국생산성본부':'고진성','에어로케이':'고진성',
+  'KDATA':'고진성','이지스엔터프라이즈':'고진성',
+  '춘천시청':'박지원','고래문화재단':'박지원','광주교육대학교':'박지원',
+  '아이디스파워텔':'박지원','한국이민재단':'박지원','케이디엠텍':'박지원',
+  '유비벨록스':'박지원','IKSNF':'박지원','HSSOFT':'박지원','엠시큐어':'박지원',
+  'Kdata-정보시스템':'박지원',
+  '김천시시설관리공단':'김동준','한국도로공사':'김동준','경찰청':'김동준',
+  '인공지능산업융합사업단':'김동준','신일전자':'김동준','서울시설공단':'김동준',
+  '한국의료기기안전정보원':'김동준','광주AI':'김동준','지란지교데이터':'김동준',
+  'NIA':'김동준','NIDS':'김동준',
+  '한국교육개발원':'방병관',
+};
+
+function getSiteManager(siteName) {
+  // 키워드 부분 매칭
+  const key = Object.keys(SITE_MANAGER).find(k => siteName.includes(k) || k.includes(siteName));
+  return key ? SITE_MANAGER[key] : '';
+}
+
+let currentPage = 1, activeLevel = 'ALL', activeSite = 'ALL', activeServer = 'ALL', activeManager = 'ALL';
 let dateFrom = '', dateTo = '', allDateMin = '', allDateMax = '';
 let sortOrder = 'desc';
 
@@ -504,9 +537,12 @@ function parseCSV(text) {
     const keyword  = cols[cols.length-1].trim();
     const server   = parseField(body, 'Server') ||
                      parseField(body, '애플리케이션 이름') ||   // ★ JAVA 타입
+                     parseField(body, '애플리케이션') ||        // ★ APM 알림 타입
                      extractServerFromSubject(subject);
     let event      = parseField(body, 'Event') ||
                      parseField(body, '이벤트 메시지') ||       // ★ JAVA 타입
+                     parseField(body, '이벤트') ||              // ★ APM 알림 타입
+                     parseField(body, '메세지') ||              // ★ APM 메시지 필드
                      '';
     if (!event) event = subject.replace(/\[.*?\]/g,'').replace(/[①②③④⑤⑥⑦⑧⑨⑩]/g,'').trim().slice(0,80);
     records.push({
@@ -564,11 +600,12 @@ function getFilteredByDate() {
 }
 function getFiltered() {
   return ALL_RECORDS.filter(r=>{
-    const lvOk     = activeLevel==='ALL'||r.level===activeLevel;
-    const siteOk   = activeSite==='ALL'||r.site===activeSite;
-    const serverOk = activeServer==='ALL'||r.server===activeServer;
-    const dtOk     = (!dateFrom||r.datetime>=dateFrom)&&(!dateTo||r.datetime<=dateTo+' 23:59');
-    return lvOk&&siteOk&&serverOk&&dtOk;
+    const lvOk      = activeLevel==='ALL'||r.level===activeLevel;
+    const siteOk    = activeSite==='ALL'||r.site===activeSite;
+    const serverOk  = activeServer==='ALL'||r.server===activeServer;
+    const managerOk = activeManager==='ALL'||getSiteManager(r.site)===activeManager;
+    const dtOk      = (!dateFrom||r.datetime>=dateFrom)&&(!dateTo||r.datetime<=dateTo+' 23:59');
+    return lvOk&&siteOk&&serverOk&&managerOk&&dtOk;
   });
 }
 function computeStats(records) {
@@ -611,33 +648,41 @@ function renderAll() {
 
 // ── 사이트 바 ─────────────────────────────────────────────────────────────
 function renderSiteBars(sites) {
-  const max=sites[0]?.total||1;
-  document.getElementById('siteBars').innerHTML=sites.map(s=>{
-    const w=s.total/max*100;
-    const wc=s.total?s.critical/s.total*100:0;
-    const wr=s.total?s.recovered/s.total*100:0;
-    const ww=s.total?s.warning/s.total*100:0;
-    const wo=s.total?s.other/s.total*100:0;
-    const isActive=activeSite===s.site;
-    return `<div class="site-row${isActive?' selected':''}" onclick="filterSite('${s.site}')">
-      <div class="site-meta">
-        <span class="site-name${isActive?' active-name':''}">${isActive?'▶ ':''} ${s.site}</span>
-        <span class="site-count">${s.total}건</span>
-      </div>
-      <div class="bar-track" style="width:${Math.max(w,8)}%">
-        <div class="bar-seg bar-critical" style="width:${wc}%"></div>
-        <div class="bar-seg bar-recovered" style="width:${wr}%"></div>
-        <div class="bar-seg bar-warning" style="width:${ww}%"></div>
-        <div class="bar-seg bar-other" style="width:${wo}%"></div>
-      </div>
-      <div class="site-badges">
-        ${s.critical?`<span class="badge badge-critical">Critical ${s.critical}</span>`:''}
-        ${s.recovered?`<span class="badge badge-recovered">Recovered ${s.recovered}</span>`:''}
-        ${s.warning?`<span class="badge badge-warning">Warning ${s.warning}</span>`:''}
-        ${s.other?`<span class="badge badge-other">기타 ${s.other}</span>`:''}
-      </div>
-    </div>`;
-  }).join('');
+  // 담당자 필터 적용
+  const filtered = activeManager === 'ALL'
+    ? sites
+    : sites.filter(s => getSiteManager(s.site) === activeManager);
+
+  const max = filtered[0]?.total || 1;
+  document.getElementById('siteBars').innerHTML = filtered.length === 0
+    ? `<div style="font-size:12px;color:var(--text-muted);text-align:center;padding:20px;">해당 담당자의 알림이 없습니다.</div>`
+    : filtered.map(s => {
+      const w  = s.total/max*100;
+      const wc = s.total?s.critical/s.total*100:0;
+      const wr = s.total?s.recovered/s.total*100:0;
+      const ww = s.total?s.warning/s.total*100:0;
+      const wo = s.total?s.other/s.total*100:0;
+      const isActive = activeSite === s.site;
+      const manager  = getSiteManager(s.site);
+      return `<div class="site-row${isActive?' selected':''}" onclick="filterSite('${s.site}')">
+        <div class="site-meta">
+          <span class="site-name${isActive?' active-name':''}">${isActive?'▶ ':''} ${s.site}${manager?`<span style="font-size:10px;color:var(--text-muted);font-weight:400;margin-left:6px;">${manager}</span>`:''}</span>
+          <span class="site-count">${s.total}건</span>
+        </div>
+        <div class="bar-track" style="width:${Math.max(w,8)}%">
+          <div class="bar-seg bar-critical"  style="width:${wc}%"></div>
+          <div class="bar-seg bar-recovered" style="width:${wr}%"></div>
+          <div class="bar-seg bar-warning"   style="width:${ww}%"></div>
+          <div class="bar-seg bar-other"     style="width:${wo}%"></div>
+        </div>
+        <div class="site-badges">
+          ${s.critical  ?`<span class="badge badge-critical">Critical ${s.critical}</span>`:''}
+          ${s.recovered ?`<span class="badge badge-recovered">Recovered ${s.recovered}</span>`:''}
+          ${s.warning   ?`<span class="badge badge-warning">Warning ${s.warning}</span>`:''}
+          ${s.other     ?`<span class="badge badge-other">기타 ${s.other}</span>`:''}
+        </div>
+      </div>`;
+    }).join('');
 }
 
 // ── 오른쪽 패널 ───────────────────────────────────────────────────────────
@@ -757,7 +802,8 @@ function renderTable() {
   if(currentPage>totalPages)currentPage=1;
   const rows=filtered.slice((currentPage-1)*PAGE_SIZE,currentPage*PAGE_SIZE);
   document.getElementById('tableInfo').textContent=`${filtered.length}건 / ${ALL_RECORDS.length}건`;
-  document.getElementById('tblBody').innerHTML=rows.map(r=>`
+  const startIdx = (currentPage-1)*PAGE_SIZE;
+  document.getElementById('tblBody').innerHTML=rows.map((r,i)=>`
     <tr>
       <td class="td-dt">${r.datetime||'-'}</td>
       <td><span class="lv lv-${r.level}">${r.level}</span></td>
@@ -765,6 +811,15 @@ function renderTable() {
       <td>${r.server||'-'}</td>
       <td class="td-event" title="${r.event}">${r.event||'-'}</td>
       <td><span style="font-size:11px;color:${TYPE_COLORS[r.type]||'#94a3b8'}">${TYPE_ICONS[r.type]||''} ${r.type}</span></td>
+      <td style="text-align:center;">
+        <button onclick="createDoorayTask(${startIdx+i})"
+          style="font-size:10px;font-family:'Noto Sans KR';padding:3px 8px;border-radius:5px;border:1px solid var(--border);background:var(--surface2);color:var(--text-muted);cursor:pointer;transition:all .15s;white-space:nowrap;"
+          onmouseover="this.style.borderColor='#7C3AED';this.style.color='#7C3AED'"
+          onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-muted)'"
+          title="두레이 태스크 생성">
+          📋 등록
+        </button>
+      </td>
     </tr>`).join('');
   const pg=document.getElementById('pagination');
   if(totalPages<=1){pg.innerHTML='';return;}
@@ -774,6 +829,95 @@ function renderTable() {
   for(let i=s;i<=e;i++)btns+=`<button class="pg-btn ${i===currentPage?'active':''}" onclick="goPage(${i})">${i}</button>`;
   if(e<totalPages)btns+=`${e<totalPages-1?'<span class="pg-info">…</span>':''}<button class="pg-btn" onclick="goPage(${totalPages})">${totalPages}</button>`;
   pg.innerHTML=`<button class="pg-btn" onclick="goPage(${currentPage-1})" ${currentPage===1?'disabled':''}>◀</button>${btns}<button class="pg-btn" onclick="goPage(${currentPage+1})" ${currentPage===totalPages?'disabled':''}>▶</button>`;
+}
+
+// ── 두레이 설정 ────────────────────────────────────────────────────────────
+const DOORAY_CONFIG = {
+  apiKey    : 'r0eh1p143rk0:Xe7adw8uQsCStyrUUYxZsg',   // ← 본인 API 키로 교체
+  projectId : '4306049371089468222',
+  domain    : 'jininfra',
+};
+
+async function createDoorayTask(idx) {
+  // 현재 정렬된 필터 목록에서 해당 인덱스의 레코드 가져오기
+  let filtered = getFiltered();
+  filtered = [...filtered].sort((a,b)=>{
+    if(a.datetime<b.datetime) return sortOrder==='asc'?-1:1;
+    if(a.datetime>b.datetime) return sortOrder==='asc'?1:-1;
+    return 0;
+  });
+  const r = filtered[idx];
+  if (!r) return;
+  if (DOORAY_CONFIG.apiKey === 'YOUR_API_KEY_HERE') {
+    alert('두레이 API 키를 설정해주세요.\n코드에서 DOORAY_CONFIG.apiKey 값을 변경하세요.');
+    return;
+  }
+
+  const manager = getSiteManager(r.site) || '미지정';
+  const levelEmoji = {Critical:'🔴', Warning:'🟡', Recovered:'🟢', Info:'🔵'}[r.level] || '⚪';
+
+  const body = {
+    subject: `${levelEmoji} [${r.level}] ${r.site} - ${r.event}`,
+    body: {
+      mimeType: 'text/plain',
+      content: [
+        `■ 알림 정보`,
+        `- 수신 일시: ${r.datetime}`,
+        `- 사이트: ${r.site}`,
+        `- 서버: ${r.server || '-'}`,
+        `- 등급: ${r.level}`,
+        `- 이벤트: ${r.event}`,
+        `- 유형: ${r.type}`,
+        `- 담당자: ${manager}`,
+        ``,
+        `■ 처리 내역`,
+        `- 1차 전달 일시:`,
+        `- 전달 방법:`,
+        `- 처리 결과:`,
+        `- 비고:`,
+      ].join('\n'),
+    },
+    priority: r.level === 'Critical' ? 2 : r.level === 'Warning' ? 3 : 4,
+  };
+
+  try {
+    const res = await fetch(
+      `https://api.dooray.com/project/v1/projects/${DOORAY_CONFIG.projectId}/posts`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `dooray-api ${DOORAY_CONFIG.apiKey}`,
+          'Content-Type' : 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+
+    if (res.ok) {
+      const data = await res.json();
+      const taskUrl = `https://${DOORAY_CONFIG.domain}.dooray.com/task/${data.result?.id || ''}`;
+      if (confirm(`✅ 두레이 태스크가 생성됐습니다!\n\n${body.subject}\n\n태스크 바로가기?`)) {
+        window.open(taskUrl, '_blank');
+      }
+    } else {
+      const err = await res.json();
+      alert(`❌ 태스크 생성 실패\n${err.message || res.status}`);
+    }
+  } catch(e) {
+    alert(`❌ 오류 발생: ${e.message}\n\nCORS 정책으로 브라우저에서 직접 호출이 막힐 수 있습니다.\nVercel 배포 환경에서 사용해주세요.`);
+  }
+}
+
+function filterByManager(m) {
+  activeManager = m;
+  activeSite = 'ALL';
+  currentPage = 1;
+  const base  = getFilteredByDate();
+  const stats = computeStats(base);
+  renderSiteBars(stats.sites);
+  renderRightPanel(stats.typemap, null, base);
+  renderFilters();
+  renderTable();
 }
 
 function filterLevel(l){activeLevel=l;currentPage=1;renderFilters();renderTable();}
